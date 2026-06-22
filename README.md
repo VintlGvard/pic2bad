@@ -23,7 +23,9 @@ Output: `cat.jpg` → `cat_video.mp4`
 
 - Python 3.8+
 - ffmpeg
-- NVIDIA GPU optional — auto-detected for faster encoding
+- NVIDIA GPU (NVENC) — auto-detected
+- AMD/Intel GPU (VAAPI) — auto-detected
+- No GPU required — CPU fallback
 
 ### Install ffmpeg
 
@@ -54,20 +56,19 @@ winget install ffmpeg
 python -m venv venv
 
 # Linux / macOS
-./venv/bin/pip install opencv-python pillow numpy
+source venv/bin/activate
+pip install opencv-python pillow numpy
 
 # Windows PowerShell
-venv\Scripts\pip install opencv-python pillow numpy
+.\venv\Scripts\Activate.ps1
+pip install opencv-python pillow numpy
 ```
 
 ### Run
 
 ```bash
-# Linux / macOS
-./venv/bin/python pic2bad.py dog.jpg
-
-# Windows
-venv\Scripts\python pic2bad.py dog.jpg
+# Default: image.jpg + bad_apple.mp4
+python pic2bad.py
 ```
 
 ## How it works
@@ -75,9 +76,8 @@ venv\Scripts\python pic2bad.py dog.jpg
 1. Image is resized to a 32×32 tile
 2. Each video frame is downscaled to 80×60 grayscale → binary mask
 3. Bright tile is placed on white areas, dark tile on black areas
-4. 2560×1920 frames are encoded to H.264
-5. Encoder is auto-detected: **NVIDIA NVENC** (GPU) if available, otherwise **libx264** (CPU)
-6. Original audio is copied from the source video
+4. Encoder is auto-detected: **NVIDIA NVENC** → **VAAPI** (AMD/Intel) → **libx264** (CPU)
+5. Original audio is copied from the source video
 
 ## Parameters (edit in script)
 
