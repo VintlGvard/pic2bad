@@ -15,14 +15,43 @@ python pic2bad.py cat.jpg
 
 # Custom image and video
 python pic2bad.py cat.jpg my_video.mp4
+
+# Strip audio from output (even if source has audio)
+python pic2bad.py cat.jpg my_video.mp4 --no-audio
+# or short form
+python pic2bad.py cat.jpg my_video.mp4 -n
+
+# Custom tile size (default 32)
+python pic2bad.py cat.jpg my_video.mp4 --tile 48
+
+# Custom grid resolution (default 80x60)
+python pic2bad.py cat.jpg my_video.mp4 --grid 120x90
+
+# Dark tile brightness 0.0-1.0 (default 0.12)
+python pic2bad.py cat.jpg my_video.mp4 --brightness 0.20
+
+# Everything together — flags can be combined in any order
+python pic2bad.py cat.jpg my_video.mp4 --tile 24 --grid 100x75 --brightness 0.20 -n
 ```
 
 Output: `cat.jpg` → `cat_video.mp4`
 
+### Flags
+
+| Flag           | Short | Argument       | Default | Description                                              |
+|----------------|-------|----------------|---------|----------------------------------------------------------|
+| `--no-audio`   | `-n`  | —              | off     | Produce a video-only output, even if the source has audio. |
+| `--tile`       | —     | integer ≥ 2    | `32`    | Tile size in pixels.                                     |
+| `--grid`       | —     | `WxH` (e.g. `120x90`) | `80x60` | Grid resolution in tiles (width × height).       |
+| `--brightness` | —     | float 0.0–1.0  | `0.12`  | Dark tile brightness multiplier. 0.0 = black, 1.0 = original. |
+
+Without `--no-audio`, audio is automatically copied from the source if present, and skipped silently if the source has no audio.
+
 ## Requirements
 
 - Python 3.8+
-- ffmpeg
+- ffmpeg (required)
+- ffprobe (recommended — bundled with ffmpeg on most platforms; without it audio is always skipped, even when the source has a soundtrack)
 - NVIDIA GPU (NVENC) — auto-detected
 - AMD/Intel GPU (VAAPI) — auto-detected
 - No GPU required — CPU fallback
@@ -53,6 +82,7 @@ winget install ffmpeg
 ### Setup
 
 ```bash
+# On many Linux distros use `python3` instead of `python`
 python -m venv venv
 
 # Linux / macOS
@@ -62,28 +92,45 @@ pip install opencv-python pillow numpy
 # Windows PowerShell
 .\venv\Scripts\Activate.ps1
 pip install opencv-python pillow numpy
-```
 
-### Run
-
-```bash
-# Default: image.jpg + bad_apple.mp4
-python pic2bad.py
+# On headless servers (no GUI), prefer the headless OpenCV build:
+pip install opencv-python-headless pillow numpy
 ```
 
 ## How it works
 
-1. Image is resized to a 32×32 tile
-2. Each video frame is downscaled to 80×60 grayscale → binary mask
-3. Bright tile is placed on white areas, dark tile on black areas
+1. Image is resized to a square tile of `TILE_SIZE`×`TILE_SIZE` pixels (default 32×32, see `--tile`)
+2. Each video frame is downscaled to `GRID_WIDTH`×`GRID_HEIGHT` grayscale → binary mask (default 80×60, see `--grid`)
+3. Bright tile is placed on white areas, dark tile (multiplied by `DARK_BRIGHTNESS`) on black areas
 4. Encoder is auto-detected: **NVIDIA NVENC** → **VAAPI** (AMD/Intel) → **libx264** (CPU)
-5. Original audio is copied from the source video
+5. Unless `--no-audio` is set, original audio is copied from the source video; if the source has no audio, the mux step is skipped automatically
 
-## Parameters (edit in script)
+## Parameters
 
-| Parameter         | Default | Description |
-|-------------------|---------|-------------|
-| `TILE_SIZE`       | 32      | Tile size in pixels |
-| `GRID_WIDTH`      | 80      | Tiles horizontally |
-| `GRID_HEIGHT`     | 60      | Tiles vertically |
-| `TILE_BRIGHTNESS` | 0.12    | Dark tile brightness multiplier |
+All rendering parameters can be set via CLI flags (see above). The defaults in the script are:
+
+| Parameter                 | CLI flag        | Default | Description |
+|---------------------------|-----------------|---------|-------------|
+| `DEFAULT_TILE_SIZE`       | `--tile`        | 32      | Tile size in pixels |
+| `DEFAULT_GRID_WIDTH`      | `--grid WxH`    | 80      | Tiles horizontally |
+| `DEFAULT_GRID_HEIGHT`     | `--grid WxH`    | 60      | Tiles vertically |
+| `DEFAULT_DARK_BRIGHTNESS` | `--brightness`  | 0.12    | Dark tile brightness multiplier |
+
+## Error handling
+
+- **Missing files** — exits with a clear message
+- **Missing ffmpeg** — exits with a clear message
+- **Invalid flag values** — exits with a clear message (NaN/inf/out-of-range rejected)
+- **Corrupt frames** — skipped with a warning, render continues
+- **No audio in source** — video-only output is produced automatically
+- **`Ctrl+C`** — gracefully stops ffmpeg and exits with code 1
+- **Encoder auto-detection failure** — falls back to CPU libx264
+- **Pipe full (encoder can't keep up)** — exits with a hint to reduce grid/tile size
+- **ffmpeg stderr deadlock on long videos** — prevented by a background stderr drain thread
+
+## Exit codes
+
+| Code | Meaning                              |
+|------|--------------------------------------|
+| 0    | Success                              |
+| 1    | Any error (missing file, encode failure, interrupted, invalid flag, etc.) |
