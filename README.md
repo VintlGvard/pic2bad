@@ -1,8 +1,8 @@
 # pic2bad 🎬🖼️
 
-**Picture to Bad Apple** — turns any image into a tile mosaic animation, designed for the *Bad Apple!!* music video but works with any video.
+**Picture to Bad Apple** — turns any image into a tile mosaic animation, designed for the *Bad Apple!!* music video but works with any video, animated GIF, or even a single static image.
 
-Each video frame is converted to a binary mask. Every cell of the mask is then filled with either a bright or darkened version of your image, creating a playable mosaic video with the original audio.
+Each frame (or single image) is converted to a binary mask. Every cell of the mask is then filled with either a bright or darkened version of your image, producing either a playable mosaic video (with the original audio) or a single PNG mosaic.
 
 ## Usage
 
@@ -15,6 +15,14 @@ python pic2bad.py cat.jpg
 
 # Custom image and video
 python pic2bad.py cat.jpg my_video.mp4
+
+# Animated GIF as source -> output is a video
+python pic2bad.py cat.jpg animation.gif
+
+# Static image as source -> output is a PNG mosaic
+python pic2bad.py cat.jpg photo.png
+python pic2bad.py cat.jpg logo.jpg
+python pic2bad.py cat.jpg frame.bmp
 
 # Strip audio from output (even if source has audio)
 python pic2bad.py cat.jpg my_video.mp4 --no-audio
@@ -34,13 +42,19 @@ python pic2bad.py cat.jpg my_video.mp4 --brightness 0.20
 python pic2bad.py cat.jpg my_video.mp4 --tile 24 --grid 100x75 --brightness 0.20 -n
 ```
 
-Output: `cat.jpg` → `cat_video.mp4`
+### Output naming
+
+| Source type                 | Output file                                   |
+|-----------------------------|-----------------------------------------------|
+| Video (`mp4`, `mkv`, `mov`, …) | `{tile_name}_video.mp4`                    |
+| Animated GIF                | `{tile_name}_video.mp4`                       |
+| Static image (`png`, `jpg`, `webp`, `bmp`, `tiff`, `jp2`, single-frame GIF) | `{tile_name}_from_{source_name}_mosaic.png` |
 
 ### Flags
 
 | Flag           | Short | Argument       | Default | Description                                              |
 |----------------|-------|----------------|---------|----------------------------------------------------------|
-| `--no-audio`   | `-n`  | —              | off     | Produce a video-only output, even if the source has audio. |
+| `--no-audio`   | `-n`  | —              | off     | Produce a video-only output, even if the source has audio. (Video mode only — ignored for static images.) |
 | `--tile`       | —     | integer ≥ 2    | `32`    | Tile size in pixels.                                     |
 | `--grid`       | —     | `WxH` (e.g. `120x90`) | `80x60` | Grid resolution in tiles (width × height).       |
 | `--brightness` | —     | float 0.0–1.0  | `0.12`  | Dark tile brightness multiplier. 0.0 = black, 1.0 = original. |
@@ -99,10 +113,12 @@ pip install opencv-python-headless pillow numpy
 
 ## How it works
 
-1. Image is resized to a square tile of `TILE_SIZE`×`TILE_SIZE` pixels (default 32×32, see `--tile`)
-2. Each video frame is downscaled to `GRID_WIDTH`×`GRID_HEIGHT` grayscale → binary mask (default 80×60, see `--grid`)
-3. Bright tile is placed on white areas, dark tile (multiplied by `DARK_BRIGHTNESS`) on black areas
-4. Encoder is auto-detected: **NVIDIA NVENC** → **VAAPI** (AMD/Intel) → **libx264** (CPU)
+1. Tile image is resized to `TILE_SIZE`×`TILE_SIZE` pixels (default 32×32, see `--tile`)
+2. Each source frame is downscaled to `GRID_WIDTH`×`GRID_HEIGHT` grayscale → binary mask (default 80×60, see `--grid`)
+3. Bright tile is placed on white mask cells, dark tile (multiplied by `DARK_BRIGHTNESS`) on black cells
+4. Output format depends on the source:
+   - **Static image** → single PNG mosaic, no ffmpeg involved
+   - **Video / animated GIF** → MP4 video; encoder auto-detected: **NVIDIA NVENC** → **VAAPI** (AMD/Intel) → **libx264** (CPU)
 5. Unless `--no-audio` is set, original audio is copied from the source video; if the source has no audio, the mux step is skipped automatically
 
 ## Parameters
@@ -119,9 +135,10 @@ All rendering parameters can be set via CLI flags (see above). The defaults in t
 ## Error handling
 
 - **Missing files** — exits with a clear message
-- **Missing ffmpeg** — exits with a clear message
+- **Missing ffmpeg** — exits with a clear message (video mode only; image mode works without ffmpeg)
 - **Invalid flag values** — exits with a clear message (NaN/inf/out-of-range rejected)
 - **Corrupt frames** — skipped with a warning, render continues
+- **No frames decoded** — clear error after the read loop with hints
 - **No audio in source** — video-only output is produced automatically
 - **`Ctrl+C`** — gracefully stops ffmpeg and exits with code 1
 - **Encoder auto-detection failure** — falls back to CPU libx264

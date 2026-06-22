@@ -117,15 +117,36 @@ _NO_AUDIO = _CLI["no_audio"]
 
 TEMP_VIDEO = "temp_no_audio.mp4"
 OUTPUT_VIDEO = f"{TILE_PATH.stem}_video.mp4"
+OUTPUT_IMAGE = f"{TILE_PATH.stem}_from_{VIDEO_PATH.stem}_mosaic.png"
+
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp",
+               ".tiff", ".tif", ".jp2", ".gif"}
+
+
+def _is_image_input(path: Path) -> bool:
+    if path.suffix.lower() == ".gif":
+        try:
+            with Image.open(path) as src:
+                n = getattr(src, "n_frames", 1)
+            return n <= 1
+        except Exception:
+            return False
+    return path.suffix.lower() in _IMAGE_EXTS
 
 
 # PROGRESS BAR
 def show_progress(current: int, total: int, start_time: float, prefix: str = ""):
-    if total <= 0:
-        return
-    percent = current / total * 100
     elapsed = time.time() - start_time
     speed = current / elapsed if elapsed > 1 else 0
+
+    if total <= 0:
+        sys.stdout.write(
+            f"\r{prefix} {current} frames | {speed:.0f} fps"
+        )
+        sys.stdout.flush()
+        return
+
+    percent = current / total * 100
     eta = (total - current) / speed if speed > 1 else 0
 
     if eta > 60:
@@ -331,6 +352,52 @@ def _print_done(path: str):
     print(f"\n\u2705 Done! {path} ({size_str})")
 
 
+# IMAGE MODE
+def _render_single_image(target_path: Path, tile_bright_5d, tile_dark_5d):
+    frame_width = GRID_WIDTH * TILE_SIZE
+    frame_height = GRID_HEIGHT * TILE_SIZE
+
+    print(f"\U0001f5bc\ufe0f  Rendering single-image mosaic...")
+    start_time = time.time()
+    frame = cv2.imread(str(target_path), cv2.IMREAD_COLOR)
+    if frame is None:
+        try:
+            with Image.open(target_path) as src:
+                pil_img = src.convert("RGB")
+            frame = np.array(pil_img)[:, :, ::-1].copy()
+        except Exception as exc:
+            print(f"\u274c Could not read image: {exc}")
+            sys.exit(1)
+
+    try:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        small = cv2.resize(
+            gray, (GRID_WIDTH, GRID_HEIGHT),
+            interpolation=cv2.INTER_AREA,
+        )
+        _, binary = cv2.threshold(small, 127, 255, cv2.THRESH_BINARY)
+    except cv2.error as exc:
+        print(f"\u274c Image processing failed: {exc}")
+        sys.exit(1)
+
+    mask = binary == 255
+    mask_5d = mask.reshape(GRID_HEIGHT, 1, GRID_WIDTH, 1, 1)
+    mosaic_5d = np.where(mask_5d, tile_bright_5d, tile_dark_5d)
+    mosaic_frame = np.ascontiguousarray(
+        mosaic_5d.reshape(frame_height, frame_width, 3)
+    )
+
+    rgb_frame = cv2.cvtColor(mosaic_frame, cv2.COLOR_RGB2BGR)
+    if not cv2.imwrite(str(OUTPUT_IMAGE), rgb_frame,
+                       [cv2.IMWRITE_PNG_COMPRESSION, 6]):
+        print(f"\u274c Failed to write output image: {OUTPUT_IMAGE}")
+        sys.exit(1)
+
+    elapsed = time.time() - start_time
+    print(f"\n\u2705 Mosaic generated in {elapsed:.1f} seconds")
+    _print_done(OUTPUT_IMAGE)
+
+
 # MAIN
 def main():
     mode_tag = " [no-audio]" if _NO_AUDIO else ""
@@ -362,6 +429,11 @@ def main():
     tile_bright_5d = tile_array.reshape(1, TILE_SIZE, 1, TILE_SIZE, 3)
     tile_dark_5d = tile_dark.reshape(1, TILE_SIZE, 1, TILE_SIZE, 3)
 
+    if _is_image_input(VIDEO_PATH):
+        print(f"\U0001f5bc\ufe0f  Detected single image input: {VIDEO_PATH.name}")
+        _render_single_image(VIDEO_PATH, tile_bright_5d, tile_dark_5d)
+        return
+
     print("\U0001f3ac Generating video...")
     cap = cv2.VideoCapture(str(VIDEO_PATH))
     try:
@@ -378,11 +450,12 @@ def main():
         raw_frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
         try:
             total_frames = int(raw_frames)
+            if total_frames < 0:
+                total_frames = 0
         except (ValueError, TypeError, OverflowError):
             total_frames = 0
-        if total_frames <= 0:
-            print("\u274c Could not read video frames.")
-            sys.exit(1)
+        if total_frames == 0:
+            print("  -> Stream mode: frame count unknown, will read until EOF")
 
         global_args, codec_args = detect_encoder()
 
@@ -496,6 +569,12 @@ def main():
                 err_tail = stderr_drain.tail()
                 if err_tail.strip():
                     print(f"  ffmpeg stderr (tail):\n{err_tail[-500:]}")
+            sys.exit(1)
+
+        if frame_count == 0:
+            print("\n\u274c No frames were decoded from the input.")
+            print("    If this is a static image, the script should have entered image mode;")
+            print("    if it didn't, the file may be corrupted or in an unsupported format.")
             sys.exit(1)
 
         show_progress(frame_count, total_frames, start_time, "   ")
